@@ -48,6 +48,45 @@ npm run desktop
 
 Stage uses `hyprctl -j` for state and Hyprland 0.56's Lua dispatcher API for placement. Windows are moved as soon as they are matched instead of waiting for the whole restoration attempt to finish. If Kitty is not your terminal, set `STAGE_TERMINAL` or `TERMINAL` to a compatible terminal command. Terminal commands are passed as explicit argument arrays and are blocked until reviewed in the editor.
 
+## Draft release notes from a project Stage
+
+Open a development Stage and click **Release notes** in its editor toolbar.
+Stage finds Git repositories from the resources in that Stage and suggests the
+previous tag, or the last 20 commits when there is no tag. Use **Lookback** to
+choose the last 20, 50, or 100 non-merge commits, the repository’s entire history
+up to 100 commits, or a custom base commit or tag. Check the preview and click
+**Draft notes**. Stage pins the previewed commit IDs for the run.
+
+**Codex CLI** is the default provider for a fresh setup. Stage uses the installed
+CLI’s saved sign-in and the account’s Codex allowance. It sends the previewed
+commit subjects, drafts, and review feedback to Codex through the CLI. You can
+override the model or choose another provider in **Model settings**.
+
+- **Anthropic** accepts an API key in Stage and saves it in the Linux system
+  keyring. It sends the previewed commit subjects, drafts, and review feedback
+  to Anthropic. Model calls may incur API charges.
+- **Local model** connects directly to an Ollama or llama.cpp chat server on
+  `127.0.0.1` with JSON-schema response support. Enter the server’s model name
+  and port.
+
+To start from **Timefold**, pin one commit in **Compare points**, move to another,
+and click **Draft release notes in Stage**. Stage opens the exact commit range
+from older to newer and reuses the project Stage if one exists. For an unlinked
+repository it creates a Stage containing the project folder. The **Timefold file
+comparison** preview includes change counts, most changed areas, and detected
+moves. Drafting uses those details to organize the commit notes, and the
+Markdown includes a separate comparison section. Changing the range clears the
+imported comparison. Generation starts when you click **Draft notes** in Stage.
+
+Stage validates the citations and asks the model to review each note against its
+cited subjects. It makes up to five drafting attempts and records each round.
+If revisions still leave unsupported claims, Stage uses the cited commit
+subjects for those entries and shows that in the draft. A failed or interrupted
+run offers **Retry with same commits**. Approval is required before
+**Download Markdown**. Use **Try sample release** for a fictional run with
+revision, approval, and download without a Git repository, model or API key.
+The browser preview supports the fictional example.
+
 ## Global shortcut
 
 After installing the packaged app, add this to `~/.config/hypr/hyprland.conf`:
@@ -67,6 +106,19 @@ npm run desktop:build
 ```
 
 The bundle configuration targets RPM and AppImage. Local application data is stored in the platform app-data directory as `stage.sqlite3`.
+
+Build only the portable AppImage with:
+
+```bash
+npm run desktop:appimage
+```
+
+To build it and install or refresh `~/Programs/Stage.AppImage`, its icon, and
+the desktop entry in one step:
+
+```bash
+npm run desktop:install
+```
 
 ## Matching model
 

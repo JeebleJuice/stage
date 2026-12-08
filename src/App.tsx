@@ -1,5 +1,7 @@
+import ReleaseNotes from "./ReleaseNotes";
+import { onReleaseHandoff, takeReleaseHandoff, type ReleaseHandoff } from "./release";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { AppWindow, Archive, ArrowLeft, Check, ChevronRight, CircleAlert, CircleDot, Copy, Download, ExternalLink, File, Folder, History, LayoutDashboard, Link2, ListRestart, Monitor, MoreHorizontal, PanelLeft, Pencil, Pin, Plus, RefreshCw, Search, Settings, Sparkles, SquareTerminal, Trash2, Upload, Waypoints, X } from "lucide-react";
+import { AppWindow, Archive, ArrowLeft, Check, ChevronRight, CircleAlert, CircleDot, Copy, Download, ExternalLink, File, FileText, Folder, History, LayoutDashboard, Link2, ListRestart, Monitor, MoreHorizontal, PanelLeft, Pencil, Pin, Plus, RefreshCw, Search, Settings, Sparkles, SquareTerminal, Trash2, Upload, Waypoints, X } from "lucide-react";
 import { cancelRestore, captureCurrent, closeStage, deleteStage, discoverApps, discoverDevelopmentStages, getSnapshot, listRuns, listStages, onRestoreProgress, onStagesChanged, restoreStage, saveStage } from "./bridge";
 import { sampleStages } from "./data";
 import type { InstalledApp, ResourceKind, RestoreItem, RestoreRun, StageDefinition, StageResource, SystemSnapshot, WindowMode } from "./types";
@@ -105,7 +107,8 @@ function RestoreDialog({ stage, run, progress, running, onCancel, onClose }: { s
 export default function App() {
   const [stages, setStages] = useState<StageDefinition[]>(sampleStages);
   const [activeId, setActiveId] = useState<string>();
-  const [view, setView] = useState<"stages" | "history" | "settings">("stages");
+  const [handoff, setHandoff] = useState<(ReleaseHandoff & { nonce: string })>();
+  const [view, setView] = useState<"stages" | "history" | "settings" | "release">("stages");
   const [snapshot, setSnapshot] = useState<SystemSnapshot>({ connected: false, hyprlandVersion: "Checking…", monitors: [], workspaces: [], windows: [], message: "" });
   const [apps, setApps] = useState<InstalledApp[]>([]);
   const [runs, setRuns] = useState<RestoreRun[]>([]);
@@ -118,11 +121,40 @@ export default function App() {
   const [notice, setNotice] = useState("");
   const importInput = useRef<HTMLInputElement>(null);
   const restoreListener = useRef<() => void>(() => undefined);
-  const active = stages.find((stage) => stage.id === activeId);
+  const active = stages.find((stage) => stage.id === activeId) ?? (handoff?.stage.id === activeId ? handoff?.stage : undefined);
 
   useEffect(() => { Promise.all([listStages(sampleStages), getSnapshot(), discoverApps(), listRuns(), discoverDevelopmentStages()]).then(([saved, system, foundApps, history, generated]) => { const reconciled = reconcileDevelopmentStages(saved.length ? saved : [], generated); setStages(reconciled.stages.length ? reconciled.stages : sampleStages); void Promise.all(reconciled.changed.map(saveStage)).catch((error) => setNotice(String(error))); setSnapshot(system); setApps(foundApps); setRuns(history); }).catch((error) => setNotice(String(error))); }, []);
   useEffect(() => () => restoreListener.current(), []);
   useEffect(() => { let unlisten: () => void = () => undefined; void onStagesChanged(() => { void listStages(sampleStages).then(setStages).catch((error) => setNotice(String(error))); }).then((stop) => { unlisten = stop; }); return () => unlisten(); }, []);
+
+  useEffect(() => {
+    let current = true;
+    let stop: (() => void) | undefined;
+    let consuming = false;
+    let pending = false;
+    const consume = async () => {
+      if (consuming) { pending = true; return; }
+      consuming = true;
+      do {
+        pending = false;
+        try {
+          const opened = await takeReleaseHandoff();
+          if (!current || !opened) continue;
+          setHandoff({ ...opened, nonce: crypto.randomUUID() });
+          setStages((items) => items.some((item) => item.id === opened.stage.id) ? items : [...items, opened.stage]);
+          setActiveId(opened.stage.id);
+          setView("release");
+        } catch (reason) { if (current) setNotice(String(reason)); }
+      } while (current && pending);
+      consuming = false;
+    };
+    void onReleaseHandoff(() => void consume()).then((unlisten) => {
+      if (!current) { unlisten(); return; }
+      stop = unlisten;
+      void consume();
+    }).catch((reason) => { if (current) setNotice(String(reason)); });
+    return () => { current = false; stop?.(); };
+  }, []);
 
   const persist = (stage: StageDefinition) => { const next = { ...stage, updatedAt: new Date().toISOString() }; setStages((all) => all.map((item) => item.id === next.id ? next : item)); void saveStage(next).catch((error) => setNotice(String(error))); };
   const createStage = () => { const now = new Date().toISOString(); const stage: StageDefinition = { id: crypto.randomUUID(), name: "Untitled stage", description: "A new persistent workspace", color: colors[stages.length % colors.length], notes: "", clearWorkspaces: false, focusWorkspace: 1, createdAt: now, updatedAt: now, resources: [] }; setStages((all) => [...all, stage]); setActiveId(stage.id); void saveStage(stage); };
@@ -156,13 +188,16 @@ export default function App() {
       </>}
 
       {active && view === "stages" && <>
-        <header className="editor-topbar"><button className="back" onClick={() => setActiveId(undefined)}><ArrowLeft size={17} /> All stages</button><div className="saved-state"><Check size={14} /> Saved locally</div><button onClick={duplicateActive}><Copy size={15} /> Duplicate</button><button onClick={exportStage}><Download size={15} /> Export</button><button className="icon-button danger" onClick={removeActive}><Trash2 size={16} /></button><button className="close-stage" onClick={() => runClose(active)}><X size={16} /> Close stage</button><button className="primary" onClick={() => runRestore(active)}><ListRestart size={16} /> Restore stage</button></header>
+        <header className="editor-topbar"><button className="back" onClick={() => setActiveId(undefined)}><ArrowLeft size={17} /> All stages</button><div className="saved-state"><Check size={14} /> Saved locally</div><button onClick={duplicateActive}><Copy size={15} /> Duplicate</button><button onClick={exportStage}><Download size={15} /> Export</button><button onClick={() => { setHandoff(undefined); setView("release"); }}><FileText size={15} /> Release notes</button><button className="icon-button danger" onClick={removeActive}><Trash2 size={16} /></button><button className="close-stage" onClick={() => runClose(active)}><X size={16} /> Close stage</button><button className="primary" onClick={() => runRestore(active)}><ListRestart size={16} /> Restore stage</button></header>
         <div className="editor-page"><section className="stage-summary" style={{ "--accent": active.color } as React.CSSProperties}><div className="stage-heading"><span className="stage-orbit big"><i /><i /></span><div><input className="stage-name" value={active.name} onChange={(event) => persist({ ...active, name: event.target.value })} /><input className="stage-description" value={active.description} onChange={(event) => persist({ ...active, description: event.target.value })} /></div><div className="color-picker">{colors.map((color) => <button key={color} className={active.color === color ? "active" : ""} style={{ background: color }} onClick={() => persist({ ...active, color })} />)}</div></div><LayoutPreview stage={active} large /><div className="summary-stats"><span><Monitor size={15} /><b>{new Set(active.resources.map((item) => item.placement.workspace)).size || 0}</b> workspaces</span><span><AppWindow size={15} /><b>{active.resources.filter((item) => item.kind !== "note").length}</b> windows</span><label className="clear-toggle"><input type="checkbox" checked={active.clearWorkspaces ?? false} onChange={(event) => persist({ ...active, clearWorkspaces: event.target.checked })} /> Make room first</label><label>Finish on workspace <input type="number" min="1" value={active.focusWorkspace} onChange={(event) => persist({ ...active, focusWorkspace: Number(event.target.value) || 1 })} /></label></div></section>
           <section className="resource-section"><div className="resource-heading"><div><span className="eyebrow">STAGE CONTENTS</span><h2>Resources & placement</h2><p>Stage reuses matching windows before it launches anything new.</p></div><div className="add-wrap"><button className="add-resource" onClick={() => setAddOpen(!addOpen)}><Plus size={16} /> Add resource</button>{addOpen && <AddResourceMenu apps={apps} onClose={() => setAddOpen(false)} onAdd={(resource) => { persist({ ...active, resources: [...active.resources, resource] }); setAddOpen(false); }} />}</div></div>
             <div className="resource-list">{active.resources.map((resource, index) => <div className="resource-row" key={resource.id}><span className="drag-index">{String(index + 1).padStart(2, "0")}</span><div className="resource-compact"><span className={`resource-icon ${resource.kind}`}>{(() => { const Icon = kindIcon[resource.kind]; return <Icon size={17} />; })()}</span><div><b>{resource.name}</b><small>{resourceSubtitle(resource)}</small></div><span className="workspace-pill">WS {resource.placement.workspace}</span>{resource.kind !== "note" && !resource.matchClass && <span className="setup-warning"><CircleAlert size={10} /> Needs match rule</span>}{resource.kind === "app" && resource.command.length === 0 && !resource.desktopFile && <span className="setup-warning"><CircleAlert size={10} /> Needs launcher</span>}</div><ResourceEditor resource={resource} monitors={snapshot.monitors} apps={apps} onChange={(next) => persist({ ...active, resources: active.resources.map((item) => item.id === next.id ? next : item) })} onRemove={() => persist({ ...active, resources: active.resources.filter((item) => item.id !== resource.id) })} /></div>)}{!active.resources.length && <div className="empty-resources"><Archive size={34} /><h3>This stage is empty</h3><p>Add an installed app, path, URL, terminal or resumption note.</p></div>}</div>
           </section>
         </div>
       </>}
+
+      {active && view === "release" && <ReleaseNotes key={handoff?.nonce ?? active.id} stageId={active.id} stageName={active.name}
+        initialSelection={handoff?.stage.id === active.id ? handoff.selection : undefined} onBack={() => setView("stages")} />}
 
       {view === "history" && <div className="simple-page"><span className="eyebrow">RESTORATION LOG</span><h1>History</h1><p>Every attempt stays visible, including resources Stage could not place.</p><div className="run-list">{runs.map((run) => <article key={run.id}><span className={`run-icon ${run.status}`}><History size={18} /></span><div><b>{run.stageName}</b><small>{new Date(run.startedAt).toLocaleString()} · {run.durationMs} ms</small></div><span>{run.items.filter((item) => item.status !== "failed").length}/{run.items.length} resources</span><i className={run.status}>{run.status}</i></article>)}{!runs.length && <div className="empty-resources"><History size={34} /><h3>No restorations yet</h3><p>Restore a stage and its result will appear here.</p></div>}</div></div>}
 

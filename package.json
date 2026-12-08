@@ -10,7 +10,9 @@
     "test": "vitest run",
     "tauri": "tauri",
     "desktop": "tauri dev",
-    "desktop:build": "tauri build"
+    "desktop:build": "tauri build",
+    "desktop:appimage": "tauri build --bundles appimage",
+    "desktop:install": "npm run desktop:appimage && bash scripts/install-appimage.sh"
   },
   "dependencies": {
     "@tauri-apps/api": "^2.9.0",

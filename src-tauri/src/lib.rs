@@ -1,3 +1,5 @@
+mod release;
+
 use chrono::{Local, Utc};
 use rusqlite::{params, Connection};
 use serde::{Deserialize, Serialize};
@@ -145,6 +147,7 @@ struct AppState {
     db_path: PathBuf,
     cancelled_restores: Mutex<HashSet<String>>,
     restore_lock: Mutex<()>,
+    release_handoff: Mutex<Option<release::Handoff>>,
 }
 
 fn initialise_database(path: &Path) -> Result<(), String> {
@@ -1057,9 +1060,19 @@ fn handle_tray_menu(app: &AppHandle, item_id: &str) {
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
-    let start_hidden = env::args_os().any(|argument| argument == "--background");
+    let arguments: Vec<_> = env::args_os().filter_map(|arg| arg.into_string().ok()).collect();
+    let start_hidden = arguments.iter().any(|argument| argument == "--background");
+    let mut launch_handoff = release::handoff_arguments(&arguments);
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, arguments, _working_directory| {
+            if let Some(handoff) = release::handoff_arguments(&arguments) {
+                if let Some(state) = app.try_state::<AppState>() {
+                    if let Ok(mut pending) = state.release_handoff.lock() {
+                        *pending = Some(handoff);
+                    }
+                    let _ = app.emit("stage://release-handoff", ());
+                }
+            }
             if !arguments.iter().any(|argument| argument == "--background") {
                 if let Some(window) = app.get_webview_window("main") {
                     let _ = window.show();
@@ -1073,7 +1086,8 @@ pub fn run() {
             fs::create_dir_all(&data_dir)?;
             let db_path = data_dir.join("stage.sqlite3");
             initialise_database(&db_path).map_err(std::io::Error::other)?;
-            app.manage(AppState { db_path: db_path.clone(), cancelled_restores: Mutex::new(HashSet::new()), restore_lock: Mutex::new(()) });
+            release::initialise(&db_path).map_err(std::io::Error::other)?;
+            app.manage(AppState { db_path: db_path.clone(), cancelled_restores: Mutex::new(HashSet::new()), restore_lock: Mutex::new(()), release_handoff: Mutex::new(launch_handoff.take()) });
             let menu = build_tray_menu(app.handle(), &db_path).map_err(std::io::Error::other)?;
             let mut tray = TrayIconBuilder::with_id("stage-tray").menu(&menu).show_menu_on_left_click(true).tooltip("Stage workspaces");
             if let Some(icon) = app.default_window_icon() { tray = tray.icon(icon.clone()); }
@@ -1092,7 +1106,9 @@ pub fn run() {
                 let _ = window.hide();
             }
         })
-        .invoke_handler(tauri::generate_handler![list_stages, save_stage, delete_stage, discover_apps, discover_development_stages, system_snapshot, capture_current, restore_stage, cancel_restore, close_stage, list_runs])
+        .invoke_handler(tauri::generate_handler![list_stages, save_stage, delete_stage, discover_apps, discover_development_stages, system_snapshot, capture_current, restore_stage, cancel_restore, close_stage, list_runs,
+            release::release_context, release::release_settings, release::release_preview, release::release_start, release::release_retry,
+            release::release_runs, release::release_decide, release::release_markdown, release::take_release_handoff])
         .run(tauri::generate_context!())
         .expect("error while running Stage");
 }

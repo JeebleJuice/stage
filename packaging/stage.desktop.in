@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Stage
+Comment=Save and restore Hyprland workspaces
+Exec=@APPIMAGE@
+Icon=stage
+Terminal=false
+Categories=Utility;
+StartupNotify=true
